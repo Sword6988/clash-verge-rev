@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       webview2:
-        description: 'Bundle the WebView2 fixed runtime (+180MB unpacked)'
+        description: 'Bundle the WebView2 fixed runtime (557MB unpacked, usually unnecessary)'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
