@@ -48,7 +48,9 @@ pub fn app_home_dir() -> Result<PathBuf> {
 LIB_OLD = """pub fn run() -> std::process::ExitCode {
 """
 
-LIB_NEW = """pub fn run() -> std::process::ExitCode {
+# First attempt, superseded: setting the variable from inside the process is too late,
+# the WebView2 loader snapshots the environment during CRT init (before main runs).
+LIB_V1 = """pub fn run() -> std::process::ExitCode {
     // Portable build: when a WebView2 fixed runtime ships next to the executable,
     // point the WebView2 loader at it before any window (and thus WebView2) exists.
     #[cfg(windows)]
@@ -59,6 +61,32 @@ LIB_NEW = """pub fn run() -> std::process::ExitCode {
                 // SAFETY: set before the webview is created and before any other thread
                 // is started, so no concurrent reader of the process environment exists.
                 unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled) };
+            }
+        }
+    }
+
+"""
+
+LIB_NEW = """pub fn run() -> std::process::ExitCode {
+    // Portable build: a WebView2 fixed runtime shipped next to the executable must be
+    // announced through the environment *before* this process starts, because the
+    // WebView2 loader snapshots the environment while the CRT initialises, which
+    // happens earlier than this function. Re-execute ourselves once with the variable
+    // set (exactly what a launcher script would do), then leave the child running.
+    #[cfg(windows)]
+    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_none() {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let bundled = dir.join("webview2");
+                if bundled.join("msedgewebview2.exe").is_file() {
+                    let relaunch = std::process::Command::new(&exe)
+                        .env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled)
+                        .args(std::env::args_os().skip(1))
+                        .spawn();
+                    if relaunch.is_ok() {
+                        return std::process::ExitCode::SUCCESS;
+                    }
+                }
             }
         }
     }
@@ -127,8 +155,12 @@ def patch_lib_webview2() -> int:
         return 1
 
     source = LIB.read_text(encoding="utf-8")
-    if "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER" in source:
+    if LIB_NEW in source:
         print("lib.rs: already patched")
+        return 0
+    if LIB_V1 in source:
+        LIB.write_text(source.replace(LIB_V1, LIB_NEW, 1), encoding="utf-8")
+        print("lib.rs: upgraded to relaunch-based WebView2 selection")
         return 0
     if source.count(LIB_OLD) != 1:
         print("error: anchor not unique in src-tauri/src/lib.rs")

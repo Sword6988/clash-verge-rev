@@ -158,16 +158,25 @@ fn handle_singleton_startup(
 }
 
 pub fn run() -> std::process::ExitCode {
-    // Portable build: when a WebView2 fixed runtime ships next to the executable,
-    // point the WebView2 loader at it before any window (and thus WebView2) exists.
+    // Portable build: a WebView2 fixed runtime shipped next to the executable must be
+    // announced through the environment *before* this process starts, because the
+    // WebView2 loader snapshots the environment while the CRT initialises, which
+    // happens earlier than this function. Re-execute ourselves once with the variable
+    // set (exactly what a launcher script would do), then leave the child running.
     #[cfg(windows)]
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let bundled = dir.join("webview2");
-            if bundled.join("msedgewebview2.exe").is_file() {
-                // SAFETY: set before the webview is created and before any other thread
-                // is started, so no concurrent reader of the process environment exists.
-                unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled) };
+    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_none() {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let bundled = dir.join("webview2");
+                if bundled.join("msedgewebview2.exe").is_file() {
+                    let relaunch = std::process::Command::new(&exe)
+                        .env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled)
+                        .args(std::env::args_os().skip(1))
+                        .spawn();
+                    if relaunch.is_ok() {
+                        return std::process::ExitCode::SUCCESS;
+                    }
+                }
             }
         }
     }
