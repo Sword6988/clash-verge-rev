@@ -25,7 +25,21 @@ pub static PROFILE_YAML: &str = "profiles.yaml";
 pub static UPDATE_INTERVAL_MIGRATED: &str = ".update-interval-migrated";
 
 /// Uses the same platform data resolver as Tauri, including before its handle exists.
+///
+/// Portable mode: when a `data` directory sits next to the executable, every app
+/// file (profiles, logs, backups, runtime config, instance lock) is kept inside
+/// that directory instead of the system app-data folder, so the whole folder can
+/// be moved to another machine with its configuration intact.
 pub fn app_home_dir() -> Result<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let portable = dir.join("data");
+            if portable.is_dir() {
+                return Ok(portable);
+            }
+        }
+    }
+
     ::dirs::data_dir()
         .map(|root| root.join(APP_ID))
         .ok_or_else(|| anyhow::anyhow!("Failed to get the app home directory"))

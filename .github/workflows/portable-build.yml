@@ -1,0 +1,114 @@
+name: Build Portable (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      webview2:
+        description: 'Bundle the WebView2 fixed runtime (+180MB unpacked)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  TARGET: x86_64-pc-windows-msvc
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: short
+  HUSKY: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  build:
+    name: Windows x64 portable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Patch app_home_dir for portable data
+        run: python .github/portable/patch_dirs.py
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
+          shared-key: rust-portable-${{ env.TARGET }}
+          workspaces: |
+            . -> target
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.15.0'
+          cache: pnpm
+
+      - name: Install dependencies and prebuild sidecars
+        run: |
+          pnpm i
+          pnpm run prebuild ${{ env.TARGET }}
+
+      - name: Build
+        shell: bash
+        run: |
+          pnpm tauri build --target ${{ env.TARGET }} --no-bundle \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Assemble portable folder
+        shell: pwsh
+        run: |
+          $out = 'portable/ClashVerge'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out/data" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out/resources" | Out-Null
+
+          Copy-Item 'target/${{ env.TARGET }}/release/clash-verge.exe' "$out/clash-verge.exe"
+          Copy-Item 'src-tauri/sidecar/verge-mihomo-${{ env.TARGET }}.exe' "$out/verge-mihomo.exe"
+          Copy-Item 'src-tauri/resources/*' "$out/resources" -Recurse -Force
+          Copy-Item '.github/portable/Start.bat' "$out/ClashVerge-Portable-Start.bat"
+          Copy-Item '.github/portable/README.txt' "$out/README.txt"
+
+          if (-not (Test-Path "$out/clash-verge.exe")) { throw 'missing clash-verge.exe' }
+          if (-not (Test-Path "$out/verge-mihomo.exe")) { throw 'missing verge-mihomo.exe' }
+          if (-not (Test-Path "$out/resources/geoip.dat")) { throw 'missing geo data' }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Bundle WebView2 fixed runtime
+        if: ${{ inputs.webview2 }}
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/westinyang/WebView2RuntimeArchive/releases/download/133.0.3065.92/Microsoft.WebView2.FixedVersionRuntime.133.0.3065.92.x64.cab'
+          Invoke-WebRequest -Uri $url -OutFile 'wv2.cab'
+          Expand 'wv2.cab' -F:* 'portable/wv2' | Out-Null
+          $inner = Get-ChildItem 'portable/wv2' -Directory | Select-Object -First 1
+          if (-not $inner) { throw 'cab extracted nothing' }
+          Move-Item $inner.FullName 'portable/ClashVerge/webview2'
+          Remove-Item 'portable/wv2' -Recurse -Force
+          (Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          & 'C:\Program Files\7-Zip\7z.exe' a -tzip -mx=9 -mmt=on 'ClashVerge-Portable-win64.zip' '.\portable\ClashVerge'
+          if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          Get-Item 'ClashVerge-Portable-win64.zip' | Select-Object Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashVerge-Portable-win64
+          path: ClashVerge-Portable-win64.zip
+          if-no-files-found: error
+          retention-days: 7
