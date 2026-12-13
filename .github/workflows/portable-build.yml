@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       webview2:
-        description: 'Bundle the WebView2 fixed runtime (557MB unpacked, usually unnecessary)'
+        description: 'Bundle the WebView2 fixed runtime (410MB unpacked after trimming, needed for machines without WebView2)'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -105,7 +105,23 @@ jobs:
 
           $msedge = Join-Path 'portable/ClashVerge/webview2' 'msedgewebview2.exe'
           if (-not (Test-Path $msedge)) { throw 'webview2 folder has no msedgewebview2.exe' }
-          "webview2 unpacked: $([math]::Round((Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB,1)) MB"
+          "webview2 unpacked (raw): $([math]::Round((Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB,1)) MB"
+
+          # Trim: keep only the locales Clash Verge can show, drop DRM / built-in PDF viewer.
+          $keep = @('en-US.pak','en-GB.pak','zh-CN.pak','zh-TW.pak')
+          $locales = Join-Path 'portable/ClashVerge/webview2' 'Locales'
+          $dropped = 0
+          Get-ChildItem $locales -File -Filter '*.pak' | Where-Object { $keep -notcontains $_.Name } | ForEach-Object {
+            $dropped += $_.Length
+            Remove-Item $_.FullName -Force
+          }
+          "locales trimmed: $([math]::Round($dropped/1MB,1)) MB removed"
+          foreach ($p in @('WidevineCdm','mspdf.dll')) {
+            $full = Join-Path 'portable/ClashVerge/webview2' $p
+            if (Test-Path $full) { Remove-Item $full -Recurse -Force }
+          }
+          if (-not (Test-Path (Join-Path 'portable/ClashVerge/webview2' 'msedge.dll'))) { throw 'msedge.dll missing after trim' }
+          "webview2 unpacked (trimmed): $([math]::Round((Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB,1)) MB"
 
       - name: Package zip
         shell: pwsh
