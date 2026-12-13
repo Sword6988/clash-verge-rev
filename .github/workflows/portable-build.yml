@@ -27,8 +27,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Patch app_home_dir for portable data
-        run: python .github/portable/patch_dirs.py
+      - name: Patch app_home_dir and release profile
+        run: python .github/portable/patch_repo.py
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -90,13 +90,22 @@ jobs:
         shell: pwsh
         run: |
           $url = 'https://github.com/westinyang/WebView2RuntimeArchive/releases/download/133.0.3065.92/Microsoft.WebView2.FixedVersionRuntime.133.0.3065.92.x64.cab'
-          Invoke-WebRequest -Uri $url -OutFile 'wv2.cab'
-          Expand 'wv2.cab' -F:* 'portable/wv2' | Out-Null
-          $inner = Get-ChildItem 'portable/wv2' -Directory | Select-Object -First 1
-          if (-not $inner) { throw 'cab extracted nothing' }
+          Invoke-WebRequest -Uri $url -OutFile 'wv2.cab' -ErrorAction Stop
+          $size = (Get-Item 'wv2.cab').Length / 1MB
+          "downloaded: $([math]::Round($size,1)) MB"
+          if ($size -lt 30) { throw 'cab download looks wrong (too small)' }
+
+          & 'C:\Program Files\7-Zip\7z.exe' x 'wv2.cab' '-oportable/wv2' -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '7z failed to extract cab' }
+
+          $inner = Get-ChildItem 'portable/wv2' -Directory | Where-Object { $_.Name -like 'Microsoft.WebView2*' } | Select-Object -First 1
+          if (-not $inner) { throw 'cab extracted no runtime folder' }
           Move-Item $inner.FullName 'portable/ClashVerge/webview2'
           Remove-Item 'portable/wv2' -Recurse -Force
-          (Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+
+          $msedge = Join-Path 'portable/ClashVerge/webview2' 'msedgewebview2.exe'
+          if (-not (Test-Path $msedge)) { throw 'webview2 folder has no msedgewebview2.exe' }
+          "webview2 unpacked: $([math]::Round((Get-ChildItem 'portable/ClashVerge/webview2' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB,1)) MB"
 
       - name: Package zip
         shell: pwsh
