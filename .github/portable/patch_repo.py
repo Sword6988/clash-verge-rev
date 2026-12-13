@@ -2,6 +2,7 @@
 
 1. src-tauri/src/utils/dirs.rs  - prefer <exe_dir>/data as the app home directory.
 2. Cargo.toml                   - release profile: drop debug info, strip symbols.
+3. src-tauri/src/lib.rs         - point WebView2 at the runtime shipped next to the exe.
 
 Every patch fails loudly instead of silently producing a wrong binary.
 """
@@ -13,6 +14,7 @@ import sys
 
 DIRS = pathlib.Path("src-tauri/src/utils/dirs.rs")
 CARGO = pathlib.Path("Cargo.toml")
+LIB = pathlib.Path("src-tauri/src/lib.rs")
 
 DIRS_OLD = """/// Uses the same platform data resolver as Tauri, including before its handle exists.
 pub fn app_home_dir() -> Result<PathBuf> {
@@ -41,6 +43,27 @@ pub fn app_home_dir() -> Result<PathBuf> {
         .map(|root| root.join(APP_ID))
         .ok_or_else(|| anyhow::anyhow!("Failed to get the app home directory"))
 }"""
+
+
+LIB_OLD = """pub fn run() -> std::process::ExitCode {
+"""
+
+LIB_NEW = """pub fn run() -> std::process::ExitCode {
+    // Portable build: when a WebView2 fixed runtime ships next to the executable,
+    // point the WebView2 loader at it before any window (and thus WebView2) exists.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("webview2");
+            if bundled.join("msedgewebview2.exe").is_file() {
+                // SAFETY: set before the webview is created and before any other thread
+                // is started, so no concurrent reader of the process environment exists.
+                unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled) };
+            }
+        }
+    }
+
+"""
 
 
 def patch_dirs() -> int:
@@ -98,8 +121,27 @@ def patch_cargo() -> int:
     return 0
 
 
+def patch_lib_webview2() -> int:
+    if not LIB.is_file():
+        print(f"error: {LIB} not found, run this from the repository root")
+        return 1
+
+    source = LIB.read_text(encoding="utf-8")
+    if "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER" in source:
+        print("lib.rs: already patched")
+        return 0
+    if source.count(LIB_OLD) != 1:
+        print("error: anchor not unique in src-tauri/src/lib.rs")
+        print("upstream changed run(); resolve it manually before building")
+        return 2
+
+    LIB.write_text(source.replace(LIB_OLD, LIB_NEW, 1), encoding="utf-8")
+    print("lib.rs: WebView2 prefers <exe_dir>/webview2 when present")
+    return 0
+
+
 def main() -> int:
-    for fn in (patch_dirs, patch_cargo):
+    for fn in (patch_dirs, patch_lib_webview2, patch_cargo):
         code = fn()
         if code != 0:
             return code

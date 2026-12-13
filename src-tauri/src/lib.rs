@@ -158,6 +158,20 @@ fn handle_singleton_startup(
 }
 
 pub fn run() -> std::process::ExitCode {
+    // Portable build: when a WebView2 fixed runtime ships next to the executable,
+    // point the WebView2 loader at it before any window (and thus WebView2) exists.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("webview2");
+            if bundled.join("msedgewebview2.exe").is_file() {
+                // SAFETY: set before the webview is created and before any other thread
+                // is started, so no concurrent reader of the process environment exists.
+                unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &bundled) };
+            }
+        }
+    }
+
     #[cfg(all(target_os = "macos", not(debug_assertions), not(test)))]
     if utils::macos_launch_guard::enforce_before_initialization() == utils::macos_launch_guard::LaunchDisposition::Exit
     {

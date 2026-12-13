@@ -77,7 +77,6 @@ jobs:
           Copy-Item 'target/${{ env.TARGET }}/release/clash-verge.exe' "$out/clash-verge.exe"
           Copy-Item 'src-tauri/sidecar/verge-mihomo-${{ env.TARGET }}.exe' "$out/verge-mihomo.exe"
           Copy-Item 'src-tauri/resources/*' "$out/resources" -Recurse -Force
-          Copy-Item '.github/portable/Start.bat' "$out/ClashVerge-Portable-Start.bat"
           Copy-Item '.github/portable/README.txt' "$out/README.txt"
 
           if (-not (Test-Path "$out/clash-verge.exe")) { throw 'missing clash-verge.exe' }
